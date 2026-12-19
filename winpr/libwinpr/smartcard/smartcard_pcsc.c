@@ -38,6 +38,8 @@
 #include <winpr/crt.h>
 #include <winpr/assert.h>
 #include <winpr/synch.h>
+#include <winpr/sysinfo.h>
+#include <winpr/interlocked.h>
 #include <winpr/library.h>
 #include <winpr/smartcard.h>
 #include <winpr/collections.h>
@@ -208,6 +210,8 @@ typedef struct
 	SCARDCONTEXT hContext;
 	DWORD dwCardHandleCount;
 	wHashTable* cache;
+	/* set by SCardCancel, ends an emulated PnP notification wait */
+	volatile LONG cancelled;
 } PCSC_SCARDCONTEXT;
 
 typedef struct
@@ -1779,6 +1783,117 @@ PCSC_SCardLocateCardsByATRW(SCARDCONTEXT hContext, LPSCARD_ATRMASK rgAtrMasks, D
 	return SCARD_E_UNSUPPORTED_FEATURE;
 }
 
+/* poll interval of the emulated PnP notification */
+#define PCSC_PNP_POLL_MS 250
+
+/* the number of readers is reported in the high word of the PnP notification reader states */
+#define PCSC_PNP_READER_COUNT(state) (((state) >> 16) & 0xFFFF)
+
+WINPR_ATTR_NODISCARD
+static PCSC_LONG PCSC_CountReaders(SCARDCONTEXT hContext, DWORD* pcReaders)
+{
+	PCSC_DWORD cch = 0;
+
+	WINPR_ASSERT(pcReaders);
+	*pcReaders = 0;
+
+	PCSC_LONG status = g_PCSC.pfnSCardListReaders(hContext, nullptr, nullptr, &cch);
+	if (PCSC_MapErrorCodeToWinSCard(status) == SCARD_E_NO_READERS_AVAILABLE)
+		return SCARD_S_SUCCESS;
+	if (status != SCARD_S_SUCCESS)
+		return status;
+	if (cch == 0)
+		return SCARD_S_SUCCESS;
+
+	char* readers = calloc(cch + 1, sizeof(char));
+	if (!readers)
+		return SCARD_E_NO_MEMORY;
+
+	status = g_PCSC.pfnSCardListReaders(hContext, nullptr, readers, &cch);
+	if (PCSC_MapErrorCodeToWinSCard(status) == SCARD_E_NO_READERS_AVAILABLE)
+		status = SCARD_S_SUCCESS;
+	else if (status == SCARD_S_SUCCESS)
+	{
+		const char* end = readers + cch;
+		for (const char* cur = readers; (cur < end) && *cur; cur += strnlen(cur, end - cur) + 1)
+			(*pcReaders)++;
+	}
+
+	free(readers);
+	return status;
+}
+
+/**
+ * Wait like SCardGetStatusChange for a reader list that contains the "\\\\?PnP?\\Notification"
+ * reader, when the PC/SC implementation does not support it (Apple).
+ *
+ * The PnP reader is emulated by polling the number of readers: like on Windows, the caller puts the
+ * number of readers it knows in the high word of dwCurrentState, and the call returns with
+ * SCARD_STATE_CHANGED and the current number in the high word of dwEventState when they differ.
+ * The other readers are waited for with the PC/SC implementation, one poll interval at a time.
+ *
+ * Without this the call returned at once without any change, so that a client waiting for a
+ * reader to arrive, as Windows applications do in a remote session, never saw the redirected
+ * reader.
+ */
+WINPR_ATTR_NODISCARD
+static PCSC_LONG PCSC_SCardGetStatusChange_PnP(SCARDCONTEXT hContext, DWORD dwTimeout,
+                                               PCSC_SCARD_READERSTATE* states, PCSC_DWORD cStates,
+                                               LPSCARD_READERSTATEA pnp)
+{
+	WINPR_ASSERT(pnp);
+
+	PCSC_SCARDCONTEXT* pContext = PCSC_GetCardContextData(hContext);
+	if (pContext)
+		(void)InterlockedExchange(&pContext->cancelled, 0);
+
+	const UINT64 start = GetTickCount64();
+	const DWORD known = PCSC_PNP_READER_COUNT(pnp->dwCurrentState);
+
+	for (;;)
+	{
+		DWORD count = 0;
+		PCSC_LONG status = PCSC_CountReaders(hContext, &count);
+		if (status != SCARD_S_SUCCESS)
+			return status;
+
+		const BOOL changed = (count != known);
+		pnp->dwEventState = ((count & 0xFFFF) << 16) | (changed ? SCARD_STATE_CHANGED : 0);
+
+		DWORD slice = 0;
+		if (!changed)
+		{
+			slice = PCSC_PNP_POLL_MS;
+			if (dwTimeout != INFINITE)
+			{
+				const UINT64 elapsed = GetTickCount64() - start;
+				const DWORD remaining =
+				    (elapsed >= dwTimeout) ? 0 : (DWORD)(dwTimeout - (DWORD)elapsed);
+				slice = MIN(slice, remaining);
+			}
+		}
+
+		if (cStates > 0)
+		{
+			/* pcsc-lite interprets value 0 as INFINITE, work around the problem by using value 1 */
+			status = g_PCSC.pfnSCardGetStatusChange(hContext, slice ? slice : 1, states, cStates);
+			if (PCSC_MapErrorCodeToWinSCard(status) != SCARD_E_TIMEOUT)
+				return status;
+		}
+		else if (slice > 0)
+			Sleep(slice);
+
+		if (changed)
+			return SCARD_S_SUCCESS;
+
+		if (pContext && InterlockedCompareExchange(&pContext->cancelled, 0, 0))
+			return SCARD_E_CANCELLED;
+
+		if ((dwTimeout != INFINITE) && (GetTickCount64() - start >= dwTimeout))
+			return SCARD_E_TIMEOUT;
+	}
+}
+
 WINPR_ATTR_NODISCARD static LONG WINAPI PCSC_SCardGetStatusChange_Internal(
     SCARDCONTEXT hContext, DWORD dwTimeout, LPSCARD_READERSTATEA rgReaderStates, DWORD cReaders)
 {
@@ -1824,6 +1939,7 @@ WINPR_ATTR_NODISCARD static LONG WINAPI PCSC_SCardGetStatusChange_Internal(
 	}
 
 	PCSC_DWORD j = 0;
+	LPSCARD_READERSTATEA pnp = nullptr;
 	for (PCSC_DWORD i = 0; i < pcsc_cReaders; i++)
 	{
 		if (!g_PnP_Notification)
@@ -1834,6 +1950,8 @@ WINPR_ATTR_NODISCARD static LONG WINAPI PCSC_SCardGetStatusChange_Internal(
 			if (0 == _stricmp(reader->szReader, SMARTCARD_PNP_NOTIFICATION_A))
 			{
 				map[i] = -1; /* unmapped */
+				if (!pnp)
+					pnp = reader;
 				continue;
 			}
 		}
@@ -1850,7 +1968,11 @@ WINPR_ATTR_NODISCARD static LONG WINAPI PCSC_SCardGetStatusChange_Internal(
 
 	cMappedReaders = j;
 
-	if (cMappedReaders > 0)
+	if (pnp)
+	{
+		status = PCSC_SCardGetStatusChange_PnP(hContext, dwTimeout, states, cMappedReaders, pnp);
+	}
+	else if (cMappedReaders > 0)
 	{
 		status = g_PCSC.pfnSCardGetStatusChange(hContext, pcsc_dwTimeout, states, cMappedReaders);
 	}
@@ -1958,6 +2080,11 @@ static LONG WINAPI PCSC_SCardCancel(SCARDCONTEXT hContext)
 
 	if (!g_PCSC.pfnSCardCancel)
 		return PCSC_SCard_LogError("g_PCSC.pfnSCardCancel");
+
+	/* the context is not locked, a SCardGetStatusChange in progress holds the lock */
+	PCSC_SCARDCONTEXT* pContext = PCSC_GetCardContextData(hContext);
+	if (pContext)
+		(void)InterlockedExchange(&pContext->cancelled, 1);
 
 	status = g_PCSC.pfnSCardCancel(hContext);
 	return PCSC_MapErrorCodeToWinSCard(status);
