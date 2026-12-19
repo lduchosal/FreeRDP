@@ -52,6 +52,7 @@
 
 #include <freerdp/log.h>
 #define SCARD_TAG FREERDP_TAG("utils.smartcard.call")
+#define SCARD_OPS_TAG FREERDP_TAG("utils.smartcard.ops")
 
 #if defined(WITH_SMARTCARD_EMULATE)
 #include <freerdp/emulate/scard/smartcard_emulate.h>
@@ -738,6 +739,29 @@ static DWORD filter_device_by_name_w(wLinkedList* list, LPWSTR* mszReaders, DWOR
 	return rc;
 }
 
+/* Logs the reader names sent to the server, '|' between them: a reader whose name changes,
+ * or that drops out of the list, is enough for an application to stop seeing the card. */
+static void smartcard_log_reader_names(const char* fkt, const char* msz, size_t len)
+{
+	wLog* log = WLog_Get(SCARD_OPS_TAG);
+	if (!WLog_IsLevelActive(log, WLOG_DEBUG))
+		return;
+
+	char names[512] = WINPR_C_ARRAY_INIT;
+	size_t pos = 0;
+	for (size_t i = 0; (i < len) && (pos + 1 < sizeof(names)); i++)
+	{
+		const char c = msz ? msz[i] : '\0';
+		if (c != '\0')
+			names[pos++] = c;
+		else if ((i + 1 < len) && (msz[i + 1] != '\0'))
+			names[pos++] = '|';
+		else
+			break;
+	}
+	WLog_Print(log, WLOG_DEBUG, "%s readers: [%s]", fkt, names);
+}
+
 WINPR_ATTR_NODISCARD static LONG smartcard_ListReadersA_Call(scard_call_context* smartcard,
                                                              wStream* out,
                                                              SMARTCARD_OPERATION* operation)
@@ -769,6 +793,7 @@ WINPR_ATTR_NODISCARD static LONG smartcard_ListReadersA_Call(scard_call_context*
 	cchReaders = filter_device_by_name_a(smartcard->allowednames, &mszReaders, cchReaders);
 	ret.msz = (BYTE*)mszReaders;
 	ret.cBytes = cchReaders;
+	smartcard_log_reader_names("SCardListReadersA", mszReaders, cchReaders);
 
 	status = smartcard_pack_list_readers_return(out, &ret, FALSE);
 	if (original)
@@ -828,6 +853,13 @@ WINPR_ATTR_NODISCARD static LONG smartcard_ListReadersW_Call(scard_call_context*
 	cchReaders = filter_device_by_name_w(smartcard->allowednames, &mszReaders.pw, cchReaders);
 	ret.msz = mszReaders.pb;
 	ret.cBytes = cchReaders * sizeof(WCHAR);
+	if (WLog_IsLevelActive(WLog_Get(SCARD_OPS_TAG), WLOG_DEBUG))
+	{
+		size_t len = 0;
+		char* names = ConvertMszWCharNToUtf8Alloc(mszReaders.pw, cchReaders, &len);
+		smartcard_log_reader_names("SCardListReadersW", names, len);
+		free(names);
+	}
 	status = smartcard_pack_list_readers_return(out, &ret, TRUE);
 
 	if (original)
@@ -2584,6 +2616,15 @@ LONG smartcard_irp_device_control_call(scard_call_context* ctx, wStream* out, NT
 		scard_log_status_error_wlog(ctx->log, "IRP failure: %s (0x%08" PRIX32 ")", result,
 		                            scard_get_ioctl_string(ioControlCode, TRUE), ioControlCode);
 	}
+
+	/* One line per completed call, with what the server receives: the decode log of the
+	 * same channel shows the requests, this one their answers. */
+	WLog_Print(WLog_Get(SCARD_OPS_TAG), WLOG_DEBUG,
+	           "%s -> %s [0x%08" PRIX32 "] hContext 0x%08" PRIX64 " hCard 0x%08" PRIX64
+	           " %" PRIuz " bytes",
+	           scard_get_ioctl_string(ioControlCode, TRUE), SCardGetErrorString(result),
+	           (UINT32)result, (UINT64)operation->hContext, (UINT64)operation->hCard,
+	           Stream_GetPosition(out));
 
 	*pIoStatus = STATUS_SUCCESS;
 
