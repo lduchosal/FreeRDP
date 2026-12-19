@@ -597,6 +597,17 @@ bool sdlInput::handleEvent(const SDL_KeyboardEvent& ev)
 	 * before a modifier. */
 	const SDL_Keymod mods = ev.mod;
 
+	/* The modifier keys only, never the others: the log must not hold what is typed. */
+	const bool modifierKey =
+	    ((ev.scancode >= SDL_SCANCODE_LCTRL) && (ev.scancode <= SDL_SCANCODE_RGUI)) ||
+	    (ev.scancode == SDL_SCANCODE_CAPSLOCK);
+	wLog* kbdLog = WLog_Get(CLIENT_TAG("SDL.kbd"));
+	if (modifierKey && WLog_IsLevelActive(kbdLog, WLOG_DEBUG))
+		WLog_Print(kbdLog, WLOG_DEBUG,
+		           "%s %s%s raw 0x%04" PRIX16 " mod 0x%04" PRIX16 " -> rdp 0x%04" PRIX32,
+		           sdl_scancode_name(ev.scancode), ev.down ? "down" : "up",
+		           ev.repeat ? " repeat" : "", ev.raw, mods, rdp_scancode);
+
 	if (_hotkeysEnabled && (mods & _hotkeyModmask) == _hotkeyModmask)
 	{
 		if (ev.type == SDL_EVENT_KEY_DOWN)
@@ -673,6 +684,9 @@ bool sdlInput::handleEvent(const SDL_KeyboardEvent& ev)
 		                                    clipboard, SDL_GetKeyboardFocus() != nullptr);
 		for (const auto& key : res.before)
 		{
+			if (WLog_IsLevelActive(kbdLog, WLOG_DEBUG))
+				WLog_Print(kbdLog, WLOG_DEBUG, "command key layer sends rdp 0x%04" PRIX32 " %s",
+				           key.scancode, key.down ? "down" : "up");
 			if (!sdl::utils::inputSent(_sdl->context(), _sdl->getWLog(),
 			                           freerdp_input_send_keyboard_event_ex(
 			                               _sdl->context()->input, key.down, FALSE, key.scancode),
@@ -680,7 +694,12 @@ bool sdlInput::handleEvent(const SDL_KeyboardEvent& ev)
 				return false;
 		}
 		if (!res.forward)
+		{
+			if (modifierKey && WLog_IsLevelActive(kbdLog, WLOG_DEBUG))
+				WLog_Print(kbdLog, WLOG_DEBUG, "command key layer holds %s back",
+				           sdl_scancode_name(ev.scancode));
 			return true;
+		}
 	}
 
 	auto scancode = freerdp_keyboard_remap_key(_remapTable, rdp_scancode);
