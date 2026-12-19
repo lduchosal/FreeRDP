@@ -125,7 +125,8 @@ typedef struct
 	wHashTable* cards;
 	wArrayList* strings;
 	wHashTable* cache;
-	BOOL canceled;
+	BOOL canceled;               /* the context is released */
+	volatile LONG cancelGeneration; /* bumped by SCardCancel */
 	volatile LONG semaphore;
 } SCardContext;
 
@@ -1520,6 +1521,8 @@ LONG WINAPI Emulate_SCardGetStatusChangeA(SmartcardEmulationContext* smartcard,
 		WINPR_ASSERT(value); /* Must be valid after Emulate_SCardIsValidContext */
 
 		const LONG start = InterlockedIncrement(&value->semaphore);
+		/* SCardCancel ends the calls in progress, like on Windows, not the later ones */
+		const LONG generation = InterlockedCompareExchange(&value->cancelGeneration, 0, 0);
 
 		const freerdp* inst = freerdp_settings_get_pointer(smartcard->settings, FreeRDP_instance);
 		WINPR_ASSERT(inst);
@@ -1568,7 +1571,8 @@ LONG WINAPI Emulate_SCardGetStatusChangeA(SmartcardEmulationContext* smartcard,
 					}
 				}
 			}
-			if (value->canceled)
+			if (value->canceled ||
+			    (InterlockedCompareExchange(&value->cancelGeneration, 0, 0) != generation))
 			{
 				status = SCARD_E_CANCELLED;
 				break;
@@ -1619,6 +1623,8 @@ LONG WINAPI Emulate_SCardGetStatusChangeW(SmartcardEmulationContext* smartcard,
 		WINPR_ASSERT(value); /* Must be valid after Emulate_SCardIsValidContext */
 
 		const LONG start = InterlockedIncrement(&value->semaphore);
+		/* SCardCancel ends the calls in progress, like on Windows, not the later ones */
+		const LONG generation = InterlockedCompareExchange(&value->cancelGeneration, 0, 0);
 		const freerdp* inst = freerdp_settings_get_pointer(smartcard->settings, FreeRDP_instance);
 		WINPR_ASSERT(inst);
 
@@ -1667,7 +1673,8 @@ LONG WINAPI Emulate_SCardGetStatusChangeW(SmartcardEmulationContext* smartcard,
 					}
 				}
 			}
-			if (value->canceled)
+			if (value->canceled ||
+			    (InterlockedCompareExchange(&value->cancelGeneration, 0, 0) != generation))
 			{
 				status = SCARD_E_CANCELLED;
 				break;
@@ -1709,7 +1716,12 @@ LONG WINAPI Emulate_SCardCancel(SmartcardEmulationContext* smartcard, SCARDCONTE
 	           (void*)hContext);
 
 	if (status == SCARD_S_SUCCESS)
-		(void)scard_context_cancel(smartcard, hContext);
+	{
+		/* like on Windows: the calls in progress end, the context stays usable */
+		SCardContext* value = HashTable_GetItemValue(smartcard->contexts, (const void*)hContext);
+		if (value)
+			(void)InterlockedIncrement(&value->cancelGeneration);
+	}
 
 	WLog_Print(smartcard->log, smartcard->log_default_level,
 	           "SCardCancel } status: %s (0x%08" PRIX32 ")", SCardGetErrorString(status),

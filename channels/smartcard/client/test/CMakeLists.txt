@@ -4,7 +4,7 @@ set(MODULE_PREFIX "TEST_SMARTCARD_CLIENT")
 disable_warnings_for_directory(${CMAKE_CURRENT_BINARY_DIR})
 
 set(DRIVER ${MODULE_NAME}.c)
-set(TESTS TestSmartcardReleaseContext.c)
+set(TESTS TestSmartcardReleaseContext.c TestSmartcardQueuedCancel.c)
 
 create_test_sourcelist(SRCS ${DRIVER} ${TESTS})
 add_executable(${MODULE_NAME} ${SRCS})

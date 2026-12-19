@@ -459,6 +459,10 @@ static UINT smartcard_process_irp(SMARTCARD_DEVICE* smartcard, IRP* irp, BOOL* h
 			return CHANNEL_RC_OK;
 		}
 
+		/* the cancels received from now on end this call, also while it is queued */
+		element->operation.cancelGeneration =
+		    smartcard_call_cancel_generation(smartcard->callctx, element->operation.hContext);
+
 		asyncIrp = TRUE;
 
 		switch (element->operation.ioControlCode)

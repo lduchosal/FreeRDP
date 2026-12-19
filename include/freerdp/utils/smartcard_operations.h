@@ -97,6 +97,9 @@ extern "C"
 			Status_Return status;
 		} ret;           /** @since version 3.28.0 */
 		LONG returnCode; /** @since version 3.28.0 */
+		/** the SCardCancel generation of the context when the call was received, from
+		 * smartcard_call_cancel_generation(), 0 when not tracked */
+		UINT32 cancelGeneration;
 	} SMARTCARD_OPERATION;
 
 	/** @brief Alias for \ref smartcard_irp_device_control_decode_request.

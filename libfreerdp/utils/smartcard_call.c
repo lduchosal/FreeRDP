@@ -117,6 +117,7 @@ struct s_scard_context_element
 	void* context;
 	void (*fn_free)(void*);
 	wArrayList* cards;
+	volatile LONG cancelGeneration; /* bumped by SCardCancel, never 0 */
 };
 
 /* Windows resets the card when a transaction is idle for 5 s, pcsc-lite does not.
@@ -384,6 +385,7 @@ static struct s_scard_context_element* scard_context_new(void* (*fn_new)(void*, 
 	if (!pContext)
 		return nullptr;
 	pContext->fn_free = fn_free;
+	pContext->cancelGeneration = 1;
 	pContext->cards = ArrayList_New(FALSE);
 	if (!pContext->cards)
 		goto fail;
@@ -1384,6 +1386,47 @@ static BOOL smartcard_context_was_aborted(scard_call_context* smartcard)
 	return (rc >= WAIT_OBJECT_0) && (rc <= WAIT_OBJECT_0 + ARRAYSIZE(handles));
 }
 
+UINT32 smartcard_call_cancel_generation(scard_call_context* ctx, SCARDCONTEXT hContext)
+{
+	WINPR_ASSERT(ctx);
+
+	UINT32 generation = 0;
+	HashTable_Lock(ctx->rgSCardContextList);
+	struct s_scard_context_element* element =
+	    HashTable_GetItemValue(ctx->rgSCardContextList, (void*)hContext);
+	if (element)
+		generation = (UINT32)InterlockedCompareExchange(&element->cancelGeneration, 0, 0);
+	HashTable_Unlock(ctx->rgSCardContextList);
+	return generation;
+}
+
+static void smartcard_bump_cancel_generation(scard_call_context* ctx, SCARDCONTEXT hContext)
+{
+	WINPR_ASSERT(ctx);
+
+	HashTable_Lock(ctx->rgSCardContextList);
+	struct s_scard_context_element* element =
+	    HashTable_GetItemValue(ctx->rgSCardContextList, (void*)hContext);
+	if (element && (InterlockedIncrement(&element->cancelGeneration) == 0))
+		(void)InterlockedIncrement(&element->cancelGeneration); /* 0 means not tracked */
+	HashTable_Unlock(ctx->rgSCardContextList);
+}
+
+/* An SCardCancel received after the call, or the context released (generation 0). The backend
+ * only ends the calls in progress, the call may still have been queued: without this, it would
+ * wait forever. */
+WINPR_ATTR_NODISCARD
+static BOOL smartcard_call_was_cancelled(scard_call_context* ctx,
+                                         const SMARTCARD_OPERATION* operation)
+{
+	WINPR_ASSERT(operation);
+
+	if (operation->cancelGeneration == 0)
+		return FALSE;
+	const UINT32 current = smartcard_call_cancel_generation(ctx, operation->hContext);
+	return current != operation->cancelGeneration;
+}
+
 /* wait in steps to notice an abort, stopping also cancels the wait */
 #define SCARD_STATUS_CHANGE_STEP_MS 1000
 
@@ -1432,6 +1475,11 @@ WINPR_ATTR_NODISCARD static LONG smartcard_GetStatusChangeA_Call(scard_call_cont
 		if (call->cReaders > 0)
 			memcpy(rgReaderStates, call->rgReaderStates,
 			       call->cReaders * sizeof(SCARD_READERSTATEA));
+		if (smartcard_call_was_cancelled(smartcard, operation))
+		{
+			ret.ReturnCode = SCARD_E_CANCELLED;
+			break;
+		}
 		/* not wrap(), do not log every step */
 		ret.ReturnCode = wrap_raw(smartcard, SCardGetStatusChangeA, operation->hContext, step,
 		                          rgReaderStates, call->cReaders);
@@ -1506,6 +1554,11 @@ WINPR_ATTR_NODISCARD static LONG smartcard_GetStatusChangeW_Call(scard_call_cont
 		if (call->cReaders > 0)
 			memcpy(rgReaderStates, call->rgReaderStates,
 			       call->cReaders * sizeof(SCARD_READERSTATEW));
+		if (smartcard_call_was_cancelled(smartcard, operation))
+		{
+			ret.ReturnCode = SCARD_E_CANCELLED;
+			break;
+		}
 		/* not wrap(), do not log every step */
 		ret.ReturnCode = wrap_raw(smartcard, SCardGetStatusChangeW, operation->hContext, step,
 		                          rgReaderStates, call->cReaders);
@@ -1556,6 +1609,8 @@ WINPR_ATTR_NODISCARD static LONG smartcard_Cancel_Call(scard_call_context* smart
 	WINPR_ASSERT(out);
 	WINPR_ASSERT(operation);
 
+	/* before the backend: a call between two of its steps must see it */
+	smartcard_bump_cancel_generation(smartcard, operation->hContext);
 	ret.ReturnCode = wrap(smartcard, SCardCancel, operation->hContext);
 	scard_log_status_error_wlog(smartcard->log, "SCardCancel", ret.ReturnCode);
 	smartcard_trace_long_return_int(smartcard->log, &ret, "Cancel");

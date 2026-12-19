@@ -66,6 +66,14 @@ extern "C"
 
 	FREERDP_API BOOL smartcard_call_cancel_all_context(scard_call_context* ctx);
 
+	/** The SCardCancel generation of a context, never 0, or 0 for an unknown context.
+	 *
+	 * SCardCancel ends the calls the server sent before it, also those still queued in the
+	 * client, and so does releasing the context. Store it in
+	 * SMARTCARD_OPERATION::cancelGeneration when a call is received. */
+	FREERDP_API UINT32 smartcard_call_cancel_generation(scard_call_context* ctx,
+	                                                    SCARDCONTEXT hContext);
+
 	FREERDP_API BOOL smartcard_call_release_context(scard_call_context* ctx, SCARDCONTEXT context);
 
 	WINPR_ATTR_NODISCARD
