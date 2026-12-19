@@ -239,6 +239,12 @@ void SdlPref::print_config_file_help(int version)
 		             "in the session. Command with any other key stays the Windows key."
 		          << std::endl;
 		std::cout << "      Default false." << std::endl;
+		std::cout << std::endl;
+		std::cout << "    MouseWheelSpeed" << std::endl;
+		std::cout << "      Scroll speed in percent, from 1 to 1000, applied to the mouse wheel and "
+		             "to the trackpad."
+		          << std::endl;
+		std::cout << "      Default 100." << std::endl;
 	}
 
 #endif

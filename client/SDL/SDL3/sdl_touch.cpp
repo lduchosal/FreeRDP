@@ -31,6 +31,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+
 [[nodiscard]] static bool send_mouse_wheel(SdlContext* sdl, UINT16 flags, INT32 avalue)
 {
 	WINPR_ASSERT(sdl);
@@ -141,8 +143,11 @@ bool SdlTouch::handleEvent(SdlContext* sdl, const SDL_MouseWheelEvent& ev)
 	const bool flipped = (ev.direction == SDL_MOUSEWHEEL_FLIPPED) &&
 	                     !SdlPref::instance()->get_bool("UseLocalMouseScrollDirection");
 	const float sign = flipped ? -1.0f : 1.0f;
-	const auto x = sdl->wheelAxis(true).add(ev.x * sign);
-	const auto y = sdl->wheelAxis(false).add(ev.y * sign);
+	/* A trackpad scrolls in fractions of a notch, often faster than on the remote side. */
+	const auto speed = std::clamp<int64_t>(SdlPref::instance()->get_int("MouseWheelSpeed", 100), 1,
+	                                       1000);
+	const auto x = sdl->wheelAxis(true).add(ev.x * sign, speed);
+	const auto y = sdl->wheelAxis(false).add(ev.y * sign, speed);
 
 	/* [MS-RDPBCGR] 2.2.8.1.1.3.1.1.3 Pointer Event: a wheel rotation event carries no flags
 	 * besides PTR_FLAGS_WHEEL_NEGATIVE and the rotation itself, so the two axes cannot share

@@ -33,9 +33,11 @@
 class SdlWheelAxis
 {
   public:
-	[[nodiscard]] INT32 add(float notches)
+	/** @param percent speed in percent of a notch, 100 for the native speed (MouseWheelSpeed) */
+	[[nodiscard]] INT32 add(float notches, int64_t percent = 100)
 	{
-		_milli += std::llround(static_cast<double>(notches) * 120.0 * 1000.0);
+		_milli += std::llround(static_cast<double>(notches) * 120.0 * 10.0 *
+		                       static_cast<double>(percent));
 		const int64_t units = _milli / 1000; /* toward zero; the rest keeps its sign */
 		_milli -= units * 1000;
 		return static_cast<INT32>(units);

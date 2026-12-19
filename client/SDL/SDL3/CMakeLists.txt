@@ -232,6 +232,12 @@ if(BUILD_TESTING_INTERNAL OR BUILD_TESTING)
   add_test(NAME TestSDLInputMapping COMMAND ${TESTING_OUTPUT_DIRECTORY}/TestSDLInputMapping)
   set_property(TARGET TestSDLInputMapping PROPERTY FOLDER "FreeRDP/Client/Test")
 
+  add_executable(TestSDLWheel test/TestSDLWheel.cpp)
+  target_link_libraries(TestSDLWheel PRIVATE winpr)
+  set_target_properties(TestSDLWheel PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TESTING_OUTPUT_DIRECTORY}")
+  add_test(NAME TestSDLWheel COMMAND ${TESTING_OUTPUT_DIRECTORY}/TestSDLWheel)
+  set_property(TARGET TestSDLWheel PROPERTY FOLDER "FreeRDP/Client/Test")
+
   add_executable(TestSDLCommandKey test/TestSDLCommandKey.cpp)
   set_target_properties(TestSDLCommandKey PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TESTING_OUTPUT_DIRECTORY}")
   add_test(NAME TestSDLCommandKey COMMAND ${TESTING_OUTPUT_DIRECTORY}/TestSDLCommandKey)
