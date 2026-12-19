@@ -24,7 +24,10 @@
 #include <freerdp/config.h>
 
 #include <winpr/crt.h>
+#include <winpr/crypto.h>
 #include <winpr/print.h>
+#include <winpr/synch.h>
+#include <winpr/sysinfo.h>
 
 #include <freerdp/channels/scard.h>
 #include <freerdp/utils/smartcard_pack.h>
@@ -1822,6 +1825,56 @@ LONG smartcard_pack_write_size_align(wStream* s, size_t size, UINT32 alignment)
 	return SCARD_S_SUCCESS;
 }
 
+/* The handles sent to the server are the native ones mixed with a key drawn once per process.
+ *
+ * Some PC/SC implementations, macOS among them, number their handles 1, 2, 3... from the start
+ * of each process. A Windows application that keeps its handles across a reconnection then sends
+ * them to the new client, where they can name a context or a card that another application now
+ * owns: the call succeeds by accident, and fails once that application releases it. With a key
+ * per process, a handle from an earlier connection names nothing, and the application gets
+ * SCARD_E_INVALID_HANDLE as it would from a Windows client, and establishes a new context.
+ *
+ * The key stays within 31 bits, so that a handle the server would cut to 32 bits keeps it, and
+ * 0 is kept as 0: it is the NULL context of SCardListReaders and the absent card handle. */
+static ULONG_PTR s_handle_key = 0;
+static INIT_ONCE s_handle_key_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK smartcard_handle_key_init(WINPR_ATTR_UNUSED PINIT_ONCE once,
+                                               WINPR_ATTR_UNUSED PVOID param,
+                                               WINPR_ATTR_UNUSED PVOID* context)
+{
+	UINT32 key = 0;
+	if (winpr_RAND(&key, sizeof(key)) < 0)
+		key = (UINT32)GetTickCount64();
+	/* Bit 30 set: the key is never small, so a masked handle never looks like a native one. */
+	s_handle_key = (key & 0x7FFFFFFF) | 0x40000000;
+	return TRUE;
+}
+
+static ULONG_PTR smartcard_handle_key(void)
+{
+	if (!InitOnceExecuteOnce(&s_handle_key_once, smartcard_handle_key_init, nullptr, nullptr))
+		return 0;
+	return s_handle_key;
+}
+
+static ULONG_PTR smartcard_handle_mask(ULONG_PTR native)
+{
+	if (native == 0)
+		return 0;
+	const ULONG_PTR masked = native ^ smartcard_handle_key();
+	/* A native handle equal to the key would become 0: send it unmasked, it is then rejected
+	 * on the way back like any foreign handle, which is the safe failure. */
+	return masked ? masked : native;
+}
+
+static ULONG_PTR smartcard_handle_unmask(ULONG_PTR redir)
+{
+	if (redir == 0)
+		return 0;
+	return redir ^ smartcard_handle_key();
+}
+
 SCARDCONTEXT smartcard_scard_context_native_from_redir(const REDIR_SCARDCONTEXT* context)
 {
 	SCARDCONTEXT hContext = WINPR_C_ARRAY_INIT;
@@ -1840,7 +1893,7 @@ SCARDCONTEXT smartcard_scard_context_native_from_redir(const REDIR_SCARDCONTEXT*
 	if (context->cbContext)
 		CopyMemory(&hContext, &(context->pbContext), context->cbContext);
 
-	return hContext;
+	return (SCARDCONTEXT)smartcard_handle_unmask((ULONG_PTR)hContext);
 }
 
 void smartcard_scard_context_native_to_redir(REDIR_SCARDCONTEXT* context, SCARDCONTEXT hContext)
@@ -1848,7 +1901,8 @@ void smartcard_scard_context_native_to_redir(REDIR_SCARDCONTEXT* context, SCARDC
 	WINPR_ASSERT(context);
 	ZeroMemory(context, sizeof(REDIR_SCARDCONTEXT));
 	context->cbContext = sizeof(ULONG_PTR);
-	CopyMemory(&(context->pbContext), &hContext, context->cbContext);
+	const ULONG_PTR masked = smartcard_handle_mask((ULONG_PTR)hContext);
+	CopyMemory(&(context->pbContext), &masked, context->cbContext);
 }
 
 SCARDHANDLE smartcard_scard_handle_native_from_redir(const REDIR_SCARDHANDLE* handle)
@@ -1872,7 +1926,7 @@ SCARDHANDLE smartcard_scard_handle_native_from_redir(const REDIR_SCARDHANDLE* ha
 	if (handle->cbHandle)
 		CopyMemory(&hCard, &(handle->pbHandle), handle->cbHandle);
 
-	return hCard;
+	return (SCARDHANDLE)smartcard_handle_unmask((ULONG_PTR)hCard);
 }
 
 void smartcard_scard_handle_native_to_redir(REDIR_SCARDHANDLE* handle, SCARDHANDLE hCard)
@@ -1880,7 +1934,8 @@ void smartcard_scard_handle_native_to_redir(REDIR_SCARDHANDLE* handle, SCARDHAND
 	WINPR_ASSERT(handle);
 	ZeroMemory(handle, sizeof(REDIR_SCARDHANDLE));
 	handle->cbHandle = sizeof(ULONG_PTR);
-	CopyMemory(&(handle->pbHandle), &hCard, handle->cbHandle);
+	const ULONG_PTR masked = smartcard_handle_mask((ULONG_PTR)hCard);
+	CopyMemory(&(handle->pbHandle), &masked, handle->cbHandle);
 }
 
 #define smartcard_context_supported(log, size) \

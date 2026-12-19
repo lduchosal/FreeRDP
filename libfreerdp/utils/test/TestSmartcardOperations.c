@@ -1794,9 +1794,8 @@ static BOOL test_locate_cards_by_atr(void)
 	SMARTCARD_OPERATION reply = WINPR_C_ARRAY_INIT;
 	if (call_and_decode(calls, &op, op.ioControlCode, &reply) == SCARD_S_SUCCESS)
 	{
-		SCARDCONTEXT hContext = 0;
-		const REDIR_SCARDCONTEXT* redir = &reply.ret.establishContext.hContext;
-		memcpy(&hContext, redir->pbContext, MIN(redir->cbContext, sizeof(hContext)));
+		const SCARDCONTEXT hContext =
+		    smartcard_scard_context_native_from_redir(&reply.ret.establishContext.hContext);
 
 		const DWORD match = locate_card_by_atr(calls, hContext, 0, 17);
 		const DWORD lastByte = locate_card_by_atr(calls, hContext, 0x01, 17);
