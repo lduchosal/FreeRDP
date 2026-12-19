@@ -56,6 +56,7 @@ fi
 
 export PKG_CONFIG_PATH="$KRB5_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
+# WITH_RDPEUDP enables the experimental UDP transport (/multitransport:udp).
 # CHANNEL_RDPEAR (remote credential guard) stays off: its NDR encoding assumes a
 # 4 byte BOOL, which does not hold on Apple platforms (TestRdpearMessages fails).
 cmake -GNinja -S "$SRC" -B "$BUILD" \
@@ -75,6 +76,7 @@ cmake -GNinja -S "$SRC" -B "$BUILD" \
   -DWITH_INTERNAL_MD5=ON \
   -DCHANNEL_RDPEAR=OFF \
   -DCHANNEL_RDPEWA=ON \
+  -DWITH_RDPEUDP=ON \
   -DWITH_X11=OFF \
   -DWITH_SERVER=OFF \
   -DWITH_PLATFORM_SERVER=OFF \

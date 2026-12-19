@@ -9,6 +9,7 @@ server requires NLA. This build enables it:
 | `WITH_KRB5`           | `ON`, MIT krb5 from Homebrew with PKINIT |
 | `WITH_PKCS11`         | `ON`                                     |
 | `WITH_SMARTCARD_PCSC` | `ON`                                     |
+| `WITH_RDPEUDP`        | `ON`, experimental UDP transport         |
 | `CHANNEL_RDPEAR`      | `OFF`, its tests fail on macOS           |
 
 Only the SDL3 client (`sdl-freerdp`) is built.
