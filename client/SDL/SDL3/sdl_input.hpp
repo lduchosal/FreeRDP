@@ -29,6 +29,7 @@
 #include <freerdp/locale/keyboard.h>
 #include <SDL3/SDL.h>
 
+#include "sdl_command_key.hpp"
 #include "sdl_types.hpp"
 
 class sdlInput
@@ -82,4 +83,8 @@ class sdlInput
 	uint32_t _hotkeyMinimize = 0;
 	uint32_t _hotkeyInfo = 0;
 	FREERDP_REMAP_TABLE* _remapTable = nullptr;
+
+	/* macOS: Command+C, V and X as Control+C, V and X (UseCommandKeyForClipboard) */
+	bool _commandKeyForClipboard = false;
+	SdlCommandKey _commandKey{ RDP_SCANCODE_LCONTROL };
 };

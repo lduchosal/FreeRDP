@@ -30,6 +30,7 @@ set(SRCS
     sdl_input.cpp
     sdl_input.hpp
     sdl_input_mapping.hpp
+    sdl_command_key.hpp
     sdl_touch.cpp
     sdl_touch.hpp
     sdl_pen.cpp
@@ -230,6 +231,11 @@ if(BUILD_TESTING_INTERNAL OR BUILD_TESTING)
   set_target_properties(TestSDLInputMapping PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TESTING_OUTPUT_DIRECTORY}")
   add_test(NAME TestSDLInputMapping COMMAND ${TESTING_OUTPUT_DIRECTORY}/TestSDLInputMapping)
   set_property(TARGET TestSDLInputMapping PROPERTY FOLDER "FreeRDP/Client/Test")
+
+  add_executable(TestSDLCommandKey test/TestSDLCommandKey.cpp)
+  set_target_properties(TestSDLCommandKey PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TESTING_OUTPUT_DIRECTORY}")
+  add_test(NAME TestSDLCommandKey COMMAND ${TESTING_OUTPUT_DIRECTORY}/TestSDLCommandKey)
+  set_property(TARGET TestSDLCommandKey PROPERTY FOLDER "FreeRDP/Client/Test")
 endif()
 
 add_subdirectory(man)

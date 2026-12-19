@@ -664,6 +664,25 @@ bool sdlInput::handleEvent(const SDL_KeyboardEvent& ev)
 	}
 #endif
 
+	if (_commandKeyForClipboard)
+	{
+		const bool command =
+		    (rdp_scancode == RDP_SCANCODE_LWIN) || (rdp_scancode == RDP_SCANCODE_RWIN);
+		const bool clipboard = (ev.key == SDLK_C) || (ev.key == SDLK_V) || (ev.key == SDLK_X);
+		const auto res = _commandKey.handle(ev.type == SDL_EVENT_KEY_DOWN, rdp_scancode, command,
+		                                    clipboard, SDL_GetKeyboardFocus() != nullptr);
+		for (const auto& key : res.before)
+		{
+			if (!sdl::utils::inputSent(_sdl->context(), _sdl->getWLog(),
+			                           freerdp_input_send_keyboard_event_ex(
+			                               _sdl->context()->input, key.down, FALSE, key.scancode),
+			                           "key event"))
+				return false;
+		}
+		if (!res.forward)
+			return true;
+	}
+
 	auto scancode = freerdp_keyboard_remap_key(_remapTable, rdp_scancode);
 #if defined(WITH_DEBUG_KBD)
 	{
@@ -763,6 +782,10 @@ bool sdlInput::initialize()
 	auto settings = _sdl->context()->settings;
 	WINPR_ASSERT(settings);
 	WINPR_ASSERT(!_remapTable);
+
+#if defined(__APPLE__)
+	_commandKeyForClipboard = SdlPref::instance()->get_bool("UseCommandKeyForClipboard", false);
+#endif
 
 	{
 		auto list = freerdp_settings_get_string(settings, FreeRDP_KeyboardRemappingList);

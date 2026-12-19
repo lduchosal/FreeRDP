@@ -233,6 +233,12 @@ void SdlPref::print_config_file_help(int version)
 		             "has to be typed with the left one."
 		          << std::endl;
 		std::cout << "      A string as defined at " << url << "/SDLScancodeLookup" << std::endl;
+		std::cout << std::endl;
+		std::cout << "    UseCommandKeyForClipboard" << std::endl;
+		std::cout << "      macOS only: Command+C, Command+V and Command+X act as Control+C, V and X "
+		             "in the session. Command with any other key stays the Windows key."
+		          << std::endl;
+		std::cout << "      Default false." << std::endl;
 	}
 
 #endif
